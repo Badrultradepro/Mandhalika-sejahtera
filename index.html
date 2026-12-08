@@ -232,7 +232,7 @@ button.link:hover{color:var(--g);text-decoration-color:var(--g)}
 .icon-act.danger:hover{background:var(--danger-soft);color:var(--danger)}
 @media(min-width:820px){
   .mhead{display:grid}.ahead{display:grid}
-  .mhead,.mrow{grid-template-columns:104px minmax(150px,1.7fr) 84px 122px minmax(110px,1fr) minmax(110px,1fr) 80px}
+  .mhead,.mrow{grid-template-columns:104px minmax(150px,1.7fr) 84px 122px minmax(96px,.8fr) minmax(110px,1fr) minmax(110px,1fr) 80px}
   .ahead,.arow{grid-template-columns:110px 104px minmax(140px,1.5fr) 110px 110px minmax(110px,1fr) 80px}
   .mrow,.arow{grid-template-areas:none;padding:12px 4px}
   .mrow>*,.arow>*{grid-area:auto;justify-self:auto}
@@ -418,6 +418,8 @@ body::before{content:"";position:fixed;inset:-15%;z-index:-1;pointer-events:none
 .card,.metric,.welcome{transition:box-shadow .4s var(--ease-ios),background-color .4s var(--ease-ios)}
 .card:focus-within{box-shadow:inset 0 1px 0 var(--glass-hi),0 1px 2px rgba(16,40,28,.06),0 24px 48px -22px rgba(16,60,40,.45)}
 .tabs .tab{will-change:transform}
+.c-re{display:none}
+@media(min-width:820px){.c-re{display:block}.m-re{display:none}}
 </style>
 <link rel="manifest" href="manifest.webmanifest">
 <meta name="theme-color" content="#124b33">
@@ -593,7 +595,7 @@ body::before{content:"";position:fixed;inset:-15%;z-index:-1;pointer-events:none
         <div class="chips" id="m-chips" role="group" aria-label="Filter resort"></div>
         <div class="search"><i data-icon="search" data-size="18"></i><input id="m-search" type="search" placeholder="Cari nama atau nomor…" autocomplete="off"></div>
       </div>
-      <div class="mhead"><span>No</span><span>Nama</span><span>Status</span><span>Tgl Drop</span><span>Pinjaman +20%</span><span>Sisa</span><span></span></div>
+      <div class="mhead"><span>No</span><span>Nama</span><span>Status</span><span>Tgl Drop</span><span>Redrop</span><span>Pinjaman +20%</span><span>Sisa</span><span></span></div>
       <div id="m-list"></div>
     </div>
   </section>
@@ -902,6 +904,11 @@ function addrLine(m) {
 
 function totalTunai(d10, setoran, drop, tabKeluar, kasbon) { return d10 + setoran + (kasbon || 0) - drop - tabKeluar; }
 
+const normRedrops = arr => (Array.isArray(arr) ? arr : []).filter(r => r && r.tgl).map(r => ({
+  tgl: String(r.tgl), kurang: Math.max(0, Math.round(+r.kurang || 0)),
+  siklusLama: Math.max(1, parseInt(r.siklusLama, 10) || 1), pokokLama: Math.max(0, Math.round(+r.pokokLama || 0))
+}));
+
 function normalize(d) {
   const o = blank();
   if (!d || typeof d !== 'object') return o;
@@ -917,14 +924,14 @@ function normalize(d) {
       status: m.status === 'Keluar' ? 'Keluar' : 'Masuk',
       tanggal: String(m.tanggal || todayStr()),
       pokok: Math.max(0, Math.round(+m.pokok || 0)), createdAt: +m.createdAt || 0,
-      keluarTgl: String(m.keluarTgl || ''), tabBawa: Math.max(0, Math.round(+m.tabBawa || 0)), prevId: String(m.prevId || ''), rt: String(m.rt || ''), rw: String(m.rw || '')
+      keluarTgl: String(m.keluarTgl || ''), tabBawa: Math.max(0, Math.round(+m.tabBawa || 0)), prevId: String(m.prevId || ''), rt: String(m.rt || ''), rw: String(m.rw || ''), siklus: Math.max(1, parseInt(m.siklus, 10) || 1), redrops: normRedrops(m.redrops)
     });
   });
   (Array.isArray(d.angsuran) ? d.angsuran : []).forEach(a => {
     if (!a || !ids.has(String(a.memberId))) return;
     const tgl = String(a.tanggal || todayStr());
     const n = Math.min(5, Math.max(1, parseInt(a.minggu, 10) || weekOf(tgl)));
-    o.angsuran.push({ id: String(a.id || uid()), memberId: String(a.memberId), nominal: Math.max(0, Math.round(+a.nominal || 0)), tanggal: tgl, minggu: n, wk: wkKey(tgl, n), createdAt: +a.createdAt || 0 });
+    o.angsuran.push({ id: String(a.id || uid()), memberId: String(a.memberId), nominal: Math.max(0, Math.round(+a.nominal || 0)), tanggal: tgl, minggu: n, wk: wkKey(tgl, n), createdAt: +a.createdAt || 0, siklus: Math.max(1, parseInt(a.siklus, 10) || 1) });
   });
   if (d.tunai && typeof d.tunai === 'object') {
     Object.keys(d.tunai).forEach(k => {
@@ -978,7 +985,13 @@ function persist() { writeLocal(); scheduleSync(); }
    ===================================================================== */
 const totalOf = m => Math.round((+m.pokok || 0) * (1 + BUNGA));
 const tabTotal = m => (+m.tabBawa || 0) + Math.round((+m.pokok || 0) * 0.05);
-function paidMapOf() { const mp = {}; db.angsuran.forEach(a => { mp[a.memberId] = (mp[a.memberId] || 0) + a.nominal; }); return mp; }
+function paidMapOf() {
+  const cyc = {}; db.members.forEach(m => { cyc[m.id] = m.siklus || 1; });
+  const mp = {};
+  db.angsuran.forEach(a => { if ((a.siklus || 1) !== (cyc[a.memberId] || 1)) return; mp[a.memberId] = (mp[a.memberId] || 0) + a.nominal; });
+  return mp;
+}
+const redropInfo = m => { const r = m.redrops || []; return r.length ? { n: r.length, last: r[r.length - 1].tgl } : null; };
 
 function stats() {
   const paid = paidMapOf();
@@ -996,7 +1009,12 @@ function stats() {
 }
 
 const autoDrop = date => { let sum = 0, n = 0; db.members.forEach(m => { if (m.tanggal === date) { sum += +m.pokok || 0; n++; } }); return { sum: sum, n: n }; };
-const autoAngs = date => { let sum = 0, n = 0; db.angsuran.forEach(a => { if (a.tanggal === date) { sum += a.nominal; n++; } }); return { sum: sum, n: n }; };
+const autoAngs = date => {
+  let sum = 0, n = 0;
+  db.angsuran.forEach(a => { if (a.tanggal === date) { sum += a.nominal; n++; } });
+  db.members.forEach(m => (m.redrops || []).forEach(r => { if (r.tgl === date && r.kurang > 0) { sum += r.kurang; n++; } }));
+  return { sum: sum, n: n };
+};
 
 /* Penomoran */
 function issueNo(code) { db.counters[code] = (db.counters[code] || 0) + 1; return { seq: db.counters[code], no: fmtNo(code, db.counters[code]) }; }
@@ -1177,6 +1195,8 @@ function updateMNo() {
   $('#m-keluar-f').hidden = st !== 'Keluar';
   if (st === 'Keluar' && !$('#m-keluar').value) $('#m-keluar').value = addDays(todayStr(), 7);
   if (!M.editId) {
+    const pr = M.prevId ? db.members.find(x => x.id === M.prevId) : null;
+    if (pr && pr.resort === code) { noEl.value = pr.no; hint.textContent = 'Re-drop: nomor anggota tetap ' + pr.no + '.'; return; }
     noEl.value = nextNo(code);
     hint.textContent = 'Otomatis berurutan di resort ' + RMAP[code].name + ' (' + RMAP[code].day + ').';
     return;
@@ -1239,7 +1259,7 @@ function startRedrop(id) {
   $('#m-resort').value = prev.resort; $('#m-nama').value = prev.nama; $('#m-alamat').value = prev.alamat || ''; $('#m-rt').value = prev.rt || ''; $('#m-rw').value = prev.rw || '';
   setStatus('Masuk'); $('#m-tgl').value = todayStr();
   $('#m-title').textContent = 'Re-drop · ' + prev.nama;
-  $('#m-sub').textContent = 'Tabungan lama ' + rp(tabTotal(prev)) + ' dibawa ke pinjaman baru';
+  $('#m-sub').textContent = 'Nomor tetap ' + prev.no + ' · tabungan lama ' + rp(tabTotal(prev)) + ' dibawa · kurang angsuran ' + rp(Math.max(0, totalOf(prev) - (paidMapOf()[prev.id] || 0))) + ' masuk setoran';
   $('#m-cancel').hidden = false;
   updateMNo(); updateMCalc();
   $('#m-card').scrollIntoView({ behavior: REDUCE ? 'auto' : 'smooth', block: 'start' });
@@ -1264,6 +1284,17 @@ function saveMember(e) {
     if (moved) { renumber(m, code); msg = old + ' → nomor baru ' + m.no; }
     if (applyExits()) msg = old + ' keluar · nomor baru ' + m.no;
     persist(); resetMForm(); renderAll(); toast(msg);
+  } else if (M.prevId && db.members.find(x => x.id === M.prevId)) {
+    const prev = db.members.find(x => x.id === M.prevId);
+    const kurang = Math.max(0, totalOf(prev) - (paidMapOf()[prev.id] || 0));
+    const carry = tabTotal(prev);
+    prev.redrops = (prev.redrops || []).concat([{ tgl: tgl, kurang: kurang, siklusLama: prev.siklus || 1, pokokLama: prev.pokok || 0 }]);
+    prev.tabBawa = carry; prev.siklus = (prev.siklus || 1) + 1;
+    prev.nama = nama; prev.alamat = alamat; prev.rt = rt; prev.rw = rw;
+    prev.pokok = pokok; prev.tanggal = tgl; prev.status = status; prev.keluarTgl = keluarTgl;
+    if (code !== prev.resort) renumber(prev, code);
+    persist(); resetMForm(); renderAll();
+    toast(prev.no + ' re-drop · kurang ' + rp(kurang) + ' masuk setoran ' + dShort(tgl));
   } else {
     const n = issueNo(code);
     const prev = M.prevId ? db.members.find(x => x.id === M.prevId) : null;
@@ -1311,7 +1342,8 @@ function renderMembers() {
       '<div class="c-no"><span class="chip">' + esc(m.no) + '</span></div>' +
       '<div class="c-name"><button type="button" class="link" data-act="detail">' + esc(m.nama) + '</button><small>' + esc(addrLine(m)) + '</small></div>' +
       '<div class="c-status"><span class="badge ' + (m.status === 'Masuk' ? 'masuk' : 'keluar') + '">' + m.status + '</span>' + (m.keluarTgl && m.status === 'Masuk' ? '<small class="muted" style="display:block;margin-top:4px">keluar ' + dShort(m.keluarTgl) + '</small>' : '') + '</div>' +
-      '<div class="c-date"><span class="lbl">Tgl drop</span>' + dShort(m.tanggal) + '</div>' +
+      '<div class="c-date"><span class="lbl">Tgl drop</span>' + dShort(m.tanggal) + (redropInfo(m) ? '<small class="muted m-re" style="display:block">Redrop ×' + redropInfo(m).n + '</small>' : '') + '</div>' +
+      '<div class="c-re"><span class="lbl">Redrop</span>' + (redropInfo(m) ? '<span class="badge masuk">×' + redropInfo(m).n + '</span> <small class="muted">' + dShort(redropInfo(m).last) + '</small>' : '<span class="muted">—</span>') + '</div>' +
       '<div class="c-total"><span class="lbl">Pinjaman +20%</span>' + rp(tot) + '</div>' +
       '<div class="c-sisa"><span class="lbl">Sisa</span>' + (sisa === 0 && tot > 0 ? '<span class="ok">Lunas</span>' : rp(sisa)) + '</div>' +
       '<div class="c-act"><button class="icon-act" type="button" data-act="edit" aria-label="Edit ' + esc(m.nama) + '">' + ic('edit', 16) + '</button>' +
@@ -1335,6 +1367,7 @@ function openDetail(id) {
     '<div class="prog"><i style="width:' + pct + '%"></i></div><div class="prog-l">' + pct + '% terbayar</div>' +
     '<div style="margin-top:14px"><div class="kv"><span>Tanggal drop</span><b>' + dShort(m.tanggal) + '</b></div><div class="kv"><span>Pokok pinjaman</span><b>' + rp(m.pokok) + '</b></div><div class="kv"><span>Tabungan (total)</span><b>' + rp(tabTotal(m)) + '</b></div><div class="kv"><span>Tambahan 20%</span><b>' + rp(tot - m.pokok) + '</b></div>' +
     (m.noLama && m.noLama.length ? '<div class="kv"><span>Nomor sebelumnya</span><b>' + esc(m.noLama.join(', ')) + '</b></div>' : '') + '</div>' +
+    (m.redrops && m.redrops.length ? '<h4>Riwayat Re-drop (' + m.redrops.length + ')</h4>' + m.redrops.map(r => '<div class="hist"><div><b style="font-variant-numeric:normal">' + dFull(r.tgl) + '</b><small>Siklus ' + r.siklusLama + ' ditutup · pokok ' + rp(r.pokokLama) + '</small></div><b>kurang ' + rp(r.kurang) + '</b></div>').join('') : '') +
     '<h4>Riwayat Setoran (' + hist.length + ')</h4>' +
     (hist.length ? hist.map(a => '<div class="hist"><div><b style="font-variant-numeric:normal">' + dFull(a.tanggal) + '</b><small>' + wkLabel(a.wk) + '</small></div><b>' + rp(a.nominal) + '</b></div>').join('') : '<div class="muted" style="padding:6px 0">Belum ada setoran angsuran.</div>') +
     '<div class="actions"><button class="btn btn-primary" type="button" data-act="add-angs" data-id="' + m.id + '"' + (sisa === 0 && tot > 0 ? ' disabled style="opacity:.5"' : '') + '>' + ic('plusc', 18) + 'Tambah Angsuran</button><button class="btn btn-ghost" type="button" data-act="edit-m" data-id="' + m.id + '">' + ic('edit', 16) + 'Edit</button><button class="btn btn-ghost" type="button" data-act="redrop" data-id="' + m.id + '">' + ic('plus', 16) + 'Re-drop</button></div>';
@@ -1432,7 +1465,7 @@ function saveAngsuran(e) {
     toast('Setoran diperbarui');
     ui.af = 'ALL'; persist(); resetAForm(); renderAll();
   } else {
-    db.angsuran.push({ id: uid(), memberId: m.id, nominal: nominal, tanggal: tgl, minggu: mg, wk: wkKey(tgl, mg), createdAt: Date.now() });
+    db.angsuran.push({ id: uid(), memberId: m.id, nominal: nominal, tanggal: tgl, minggu: mg, wk: wkKey(tgl, mg), createdAt: Date.now(), siklus: m.siklus || 1 });
     toast(rp(nominal) + ' dari ' + m.nama + ' tersimpan');
     ui.af = 'ALL'; persist(); resetAForm(true); renderAll();
     try { $('#a-no').focus(); } catch (er) { /* abaikan */ }
@@ -1926,7 +1959,7 @@ function seedData() {
         const d = addDays(tgl, 7 * k);
         if (d > t) break;
         const w = weekOf(d);
-        db.angsuran.push({ id: uid(), memberId: m.id, nominal: nom, tanggal: d, minggu: w, wk: wkKey(d, w), createdAt: Date.now() + k });
+        db.angsuran.push({ id: uid(), memberId: m.id, nominal: nom, tanggal: d, minggu: w, wk: wkKey(d, w), createdAt: Date.now() + k, siklus: m.siklus || 1 });
       }
     });
   });
